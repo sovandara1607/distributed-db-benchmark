@@ -1,10 +1,10 @@
 # DigitalOcean Quickstart (6 Steps)
 
-Provision **4 Ubuntu 24.04 LTS Droplets** (`node-a`, `node-b`, `node-c`, `bench-mon`) in one private VPC and reuse the same 3 database nodes for all 5 database candidates (`3 × s-2vcpu-4gb` + `1 × s-2vcpu-2gb` ~\$0.13/hr total, or `4 × s-2vcpu-4gb` ~\$0.14/hr total).
+Provision **4 Ubuntu 24.04 LTS Droplets** (`node-a`, `node-b`, `node-c`, `bench-mon`) in the same DigitalOcean region (DigitalOcean automatically places them on its free default VPC with private `10.x` IPs—no manual VPC setup needed) and reuse the same 3 database nodes for all 5 database candidates (`3 × s-2vcpu-4gb` + `1 × s-2vcpu-2gb` ~\$0.13/hr total, or `4 × s-2vcpu-4gb` ~\$0.14/hr total).
 
 ---
 
-## Step 1: Create SSH Key, VPC & 4 Droplets (DigitalOcean Console)
+## Step 1: Add SSH Key & Create 4 Droplets (DigitalOcean Console)
 
 1. **On your Mac**, print your SSH public key:
    ```bash
@@ -13,9 +13,8 @@ Provision **4 Ubuntu 24.04 LTS Droplets** (`node-a`, `node-b`, `node-c`, `bench-
    ```
 2. **In [DigitalOcean](https://cloud.digitalocean.com/):**
    - **Settings → Security → SSH Keys:** Add the key above (`edge-bench-key`).
-   - **Networking → VPC → Create VPC Network:** Pick one region (e.g., `SGP1`), manual IP range **`10.10.0.0/24`**, name `edge-bench-vpc`.
    - **Create → Droplets:**
-     - **Region / VPC:** Same region + `edge-bench-vpc`
+     - **Region:** Pick one region (e.g., `SGP1` or `NYC1`; leave the default VPC selected automatically)
      - **Image / Size:** **Ubuntu `24.04 (LTS) x64`** · **2 vCPU / 4 GB RAM** (`s-2vcpu-4gb`) for `node-a`, `node-b`, `node-c`; **`s-2vcpu-2gb`** (or `s-2vcpu-4gb`) for `bench-mon` *(optional: `s-4vcpu-8gb` for heavy headroom)*
      - **Authentication:** Check `edge-bench-key`
      - **Advanced → User data:** Paste (replacing `<YOUR_PUB_KEY>`):
@@ -57,37 +56,15 @@ Provision **4 Ubuntu 24.04 LTS Droplets** (`node-a`, `node-b`, `node-c`, `bench-
 
 ---
 
-## Step 3: Install Tools, Map VPC IPs & Set Passwords (On `bench-mon`)
+## Step 3: Run One-Command Setup (On `bench-mon`)
 
 ```bash
 cd ~/distributed-db-benchmark
-sudo apt-get install -y ansible python3-venv python3-pip
-python3 -m venv .venv && source .venv/bin/activate && pip install -r benchmarks/requirements.txt
-
-# Replace placeholders with your actual Private IPv4s, Mac IP, and profile (4gb or 8gb)
-export IP_A="<NODE_A_PRIVATE_IP>" IP_B="<NODE_B_PRIVATE_IP>" IP_C="<NODE_C_PRIVATE_IP>" IP_D="<BENCH_MON_PRIVATE_IP>"
-export ADMIN_IP="<YOUR_MAC_IP>" PRIV_IFACE="eth1" PROFILE="4gb"   # verify NIC name via: ip -br addr
-
-python3 -c '
-import os, pathlib
-m = {"10.10.0.11": os.environ["IP_A"], "10.10.0.12": os.environ["IP_B"], "10.10.0.13": os.environ["IP_C"], "10.10.0.14": os.environ["IP_D"],
-     "REPLACE_WITH_YOUR_IP/32": os.environ["ADMIN_IP"]+"/32", "private_iface=eth1": "private_iface="+os.environ["PRIV_IFACE"], "hardware_profile=4gb": "hardware_profile="+os.environ["PROFILE"]}
-for d in ("infrastructure", "monitoring", "databases", "benchmarks", "scripts"):
-    for p in pathlib.Path(d).rglob("*"):
-        if p.is_file() and p.suffix in {".ini", ".yml", ".yaml", ".j2", ".json", ".sh", ".py", ".sql"}:
-            t = p.read_text(); u = t
-            for k, v in m.items(): u = u.replace(k, v)
-            if u != t: p.write_text(u)
-'
-
-cat <<'EOF' > .env
-export PGEDGE_USER=bench PGEDGE_PASS='ChangeMe_PgEdge2026!'
-export COUCH_USER=admin  COUCH_PASS='ChangeMe_Couch2026!' COUCH_COOKIE='ChangeMe_Cookie2026'
-export CASSANDRA_KS=edge_bench TIDB_USER=bench TIDB_PASS='ChangeMe_TiDB2026!'
-export GALERA_USER=bench GALERA_PASS='ChangeMe_Galera2026!' GALERA_SST_PASS='ChangeMe_Sst2026!' MYSQL_EXPORTER_PASS='ChangeMe_Exp2026!'
-EOF
-chmod 600 .env && source .env
+./scripts/setup-bench-mon.sh
+source .env && source .venv/bin/activate
 ```
+
+`setup-bench-mon.sh` automatically installs Ansible & Python packages, detects `bench-mon`'s private IP, VPC subnet, and your SSH IP, prompts you only for `node-a`, `node-b`, and `node-c` private IPs, and creates `.env`.
 
 ---
 
@@ -134,4 +111,4 @@ rsync -avz "ubuntu@${BENCH_PUB}:~/distributed-db-benchmark/results/" \
   "/Users/dara/Downloads/CS 495 Midterm/distributed-db-benchmark/results/"
 ```
 
-Then in DigitalOcean: **Destroy** `node-a`, `node-b`, `node-c`, `bench-mon`, and delete `edge-bench-vpc` to stop hourly billing.
+Then in DigitalOcean: **Destroy** `node-a`, `node-b`, `node-c`, and `bench-mon` to stop hourly billing.
