@@ -98,3 +98,4 @@ To balance academic reproducibility with the real-world resource floors of Java/
 - [x] **Phase 5 – Benchmark Implementation** *(Normalized Python adapters & Tests 1–7 runners, native wrappers, `partition.sh`, `benchmark.sh`, & `collect-results.sh` ready in `benchmarks/` & `scripts/`)*
 - [ ] **Phase 6 – Experiment Execution** *(Runbook ready in `docs/execution-runbook.md`; awaiting live 4-server execution of Tests 1–7 × 3 runs)*
 - [ ] **Phase 7 – Analysis and Reporting** *(Chart pipeline `scripts/generate_charts.py` & 13-section `reports/final-research-report.md` framework ready; awaiting Phase 6 data to populate Section 8)*
+# distributed-db-benchmark
