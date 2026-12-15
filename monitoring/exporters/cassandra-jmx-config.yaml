@@ -1,0 +1,57 @@
+# Prometheus JMX Exporter Java Agent configuration for Apache Cassandra 5.0
+# Attach in cassandra-env.sh:
+# JVM_OPTS="$JVM_OPTS -javaagent:/opt/jmx_exporter/jmx_prometheus_javaagent.jar=7070:/opt/jmx_exporter/cassandra-jmx-config.yaml"
+
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+
+whitelistObjectNames:
+  - "org.apache.cassandra.metrics:*"
+  - "java.lang:type=Memory"
+  - "java.lang:type=GarbageCollector,*"
+
+rules:
+  # ClientRequest latency & throughput (Read / Write)
+  - pattern: 'org\.apache\.cassandra\.metrics<type=ClientRequest, scope=(Read|Write), name=(Latency|TotalLatency)><>(Count|OneMinuteRate|95thPercentile|99thPercentile|Mean)'
+    name: cassandra_client_request_$2_$3
+    labels:
+      operation: "$1"
+
+  # ClientRequest timeouts & unavailables
+  - pattern: 'org\.apache\.cassandra\.metrics<type=ClientRequest, scope=(Read|Write), name=(Timeouts|Unavailables|Failures)><>(Count|OneMinuteRate)'
+    name: cassandra_client_request_$2_$3
+    labels:
+      operation: "$1"
+
+  # Hinted Handoff & Storage hints
+  - pattern: 'org\.apache\.cassandra\.metrics<type=Storage, name=(TotalHints|TotalHintsInProgress|Load)><>(Count|Value)'
+    name: cassandra_storage_$1_$2
+
+  - pattern: 'org\.apache\.cassandra\.metrics<type=HintedHandoffManager, name=(.+), keyspace=(.+)><>(Count|Value)'
+    name: cassandra_hints_$1_$3
+    labels:
+      peer: "$2"
+
+  # Dropped messages (overload or partition indicator)
+  - pattern: 'org\.apache\.cassandra\.metrics<type=DroppedMessage, scope=(.+), name=Dropped><>(Count|OneMinuteRate)'
+    name: cassandra_dropped_messages_$2
+    labels:
+      message_type: "$1"
+
+  # Compaction & Cache
+  - pattern: 'org\.apache\.cassandra\.metrics<type=Compaction, name=(PendingTasks|CompletedTasks|BytesCompacted)><>(Value|Count)'
+    name: cassandra_compaction_$1_$2
+
+  - pattern: 'org\.apache\.cassandra\.metrics<type=Cache, scope=(.+), name=(HitRate|Size|Entries)><>(Value)'
+    name: cassandra_cache_$2
+    labels:
+      cache: "$1"
+
+  # JVM Memory & GC
+  - pattern: 'java\.lang<type=Memory><HeapMemoryUsage>(used|committed|max)'
+    name: cassandra_jvm_heap_memory_bytes_$1
+
+  - pattern: 'java\.lang<type=GarbageCollector, name=(.+)><>(CollectionCount|CollectionTime)'
+    name: cassandra_jvm_gc_$2
+    labels:
+      gc: "$1"

@@ -1,0 +1,15 @@
+# JVM 17 options for Apache Cassandra 5.0 ({{ hardware_profile | default('8gb') }} profile)
+-Xms{{ '2G' if (hardware_profile | default('8gb')) == '8gb' else '1536M' }}
+-Xmx{{ '2G' if (hardware_profile | default('8gb')) == '8gb' else '1536M' }}
+
+-XX:+UseG1GC
+-XX:G1RSetUpdatingPauseTimePercent=5
+-XX:MaxGCPauseMillis=300
+-XX:InitiatingHeapOccupancyPercent=70
+-XX:ParallelGCThreads=2
+-XX:ConcGCThreads=2
+-XX:+AlwaysPreTouch
+-XX:+ExitOnOutOfMemoryError
+
+-Djava.net.preferIPv4Stack=true
+-Dcassandra.jmx.local.port=7199

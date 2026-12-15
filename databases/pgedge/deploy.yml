@@ -1,0 +1,273 @@
+---
+- name: Phase 4A - Build and Deploy pgEdge (Patched PostgreSQL 17 + Spock)
+  hosts: db_nodes
+  become: true
+  vars:
+    pg_version: "17.2"
+    spock_branch: "main"
+    pg_prefix: "/usr/local/pgsql"
+    pg_data: "/var/lib/postgresql/pgedge_data"
+    pg_db: "bench"
+    pg_bench_user: "bench"
+    pg_bench_password: "{{ lookup('env', 'PGEDGE_PASS') | default('BenchEdge2026!', true) }}"
+    postgres_exporter_version: "0.15.0"
+    single_node: false
+    arch_map:
+      x86_64: "amd64"
+      aarch64: "arm64"
+
+  tasks:
+    - name: Skip node-b and node-c when single_node baseline mode is requested
+      ansible.builtin.meta: end_host
+      when:
+        - single_node | bool
+        - inventory_hostname != 'node-a'
+
+    - name: Install PostgreSQL & Spock build dependencies
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - build-essential
+          - git
+          - libreadline-dev
+          - zlib1g-dev
+          - libssl-dev
+          - libicu-dev
+          - bison
+          - flex
+          - pkg-config
+          - postgresql-client
+        state: present
+
+    - name: Create postgres system user
+      ansible.builtin.user:
+        name: postgres
+        system: true
+        shell: /bin/bash
+        home: /var/lib/postgresql
+        create_home: true
+
+    - name: Clone pgEdge/spock repository
+      ansible.builtin.git:
+        repo: "https://github.com/pgEdge/spock.git"
+        dest: /usr/local/src/spock
+        version: "{{ spock_branch }}"
+        force: true
+
+    - name: Download PostgreSQL {{ pg_version }} source archive
+      ansible.builtin.get_url:
+        url: "https://ftp.postgresql.org/pub/source/v{{ pg_version }}/postgresql-{{ pg_version }}.tar.gz"
+        dest: "/usr/local/src/postgresql-{{ pg_version }}.tar.gz"
+        mode: "0644"
+
+    - name: Extract PostgreSQL {{ pg_version }} source
+      ansible.builtin.unarchive:
+        src: "/usr/local/src/postgresql-{{ pg_version }}.tar.gz"
+        dest: /usr/local/src
+        remote_src: true
+        creates: "/usr/local/src/postgresql-{{ pg_version }}/configure"
+
+    - name: Apply Spock PostgreSQL 17 patches and compile PostgreSQL + Spock
+      ansible.builtin.shell: |
+        set -euo pipefail
+        PG_SRC="/usr/local/src/postgresql-{{ pg_version }}"
+        SPOCK_SRC="/usr/local/src/spock"
+        if [ ! -x "{{ pg_prefix }}/bin/postgres" ]; then
+          cd "$PG_SRC"
+          for p in "$SPOCK_SRC"/patches/17/*.diff; do
+            [ -f "$p" ] && patch -p1 -N < "$p" || true
+          done
+          ./configure --prefix="{{ pg_prefix }}" --with-openssl --with-icu
+          make -j"$(nproc)"
+          make install
+          cd "$SPOCK_SRC"
+          PATH="{{ pg_prefix }}/bin:$PATH" make USE_PGXS=1 clean || true
+          PATH="{{ pg_prefix }}/bin:$PATH" make USE_PGXS=1 -j"$(nproc)"
+          PATH="{{ pg_prefix }}/bin:$PATH" make USE_PGXS=1 install
+        fi
+      args:
+        creates: "{{ pg_prefix }}/lib/spock.so"
+
+    - name: Ensure PostgreSQL data directory exists
+      ansible.builtin.file:
+        path: "{{ pg_data }}"
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0700"
+
+    - name: Initialize PostgreSQL cluster
+      ansible.builtin.command: "{{ pg_prefix }}/bin/initdb -D {{ pg_data }} --encoding=UTF8 --locale=C.UTF-8"
+      become_user: postgres
+      args:
+        creates: "{{ pg_data }}/PG_VERSION"
+
+    - name: Render postgresql.conf and pg_hba.conf
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ pg_data }}/{{ item.dest }}"
+        owner: postgres
+        group: postgres
+        mode: "0600"
+      loop:
+        - { src: "postgresql.conf.j2", dest: "postgresql.conf" }
+        - { src: "pg_hba.conf.j2", dest: "pg_hba.conf" }
+      notify: Restart pgedge-postgres
+
+    - name: Install pgedge-postgres systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pgedge-postgres.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=pgEdge Patched PostgreSQL 17 + Spock
+          After=network-online.target
+
+          [Service]
+          Type=notify
+          User=postgres
+          Group=postgres
+          ExecStart={{ pg_prefix }}/bin/postgres -D {{ pg_data }}
+          ExecReload=/bin/kill -HUP $MAINPID
+          Restart=on-failure
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart pgedge-postgres
+
+    - name: Enable and start pgedge-postgres
+      ansible.builtin.systemd:
+        name: pgedge-postgres
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Create bench superuser/replication role and bench database
+      ansible.builtin.shell: |
+        {{ pg_prefix }}/bin/psql -U postgres -tc "SELECT 1 FROM pg_roles WHERE rolname='{{ pg_bench_user }}'" | grep -q 1 || \
+        {{ pg_prefix }}/bin/psql -U postgres -c "CREATE ROLE {{ pg_bench_user }} WITH LOGIN SUPERUSER REPLICATION PASSWORD '{{ pg_bench_password }}';"
+        {{ pg_prefix }}/bin/psql -U postgres -tc "SELECT 1 FROM pg_database WHERE datname='{{ pg_db }}'" | grep -q 1 || \
+        {{ pg_prefix }}/bin/psql -U postgres -c "CREATE DATABASE {{ pg_db }} OWNER {{ pg_bench_user }};"
+      become_user: postgres
+      changed_when: false
+
+    - name: Copy and apply init-schema.sql
+      ansible.builtin.copy:
+        src: init-schema.sql
+        dest: /tmp/pgedge_init_schema.sql
+        mode: "0644"
+
+    - name: Execute init-schema.sql on bench database
+      ansible.builtin.command: "{{ pg_prefix }}/bin/psql -U postgres -d {{ pg_db }} -f /tmp/pgedge_init_schema.sql"
+      become_user: postgres
+      changed_when: false
+
+    - name: Register local Spock node
+      ansible.builtin.shell: |
+        {{ pg_prefix }}/bin/psql -U postgres -d {{ pg_db }} -c "
+          DO \$\$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM spock.node WHERE node_name = '{{ inventory_hostname }}') THEN
+              PERFORM spock.node_create(
+                node_name := '{{ inventory_hostname }}',
+                dsn := 'host={{ ansible_host }} port=5432 dbname={{ pg_db }} user={{ pg_bench_user }} password={{ pg_bench_password }}'
+              );
+            END IF;
+          END \$\$;
+        "
+      become_user: postgres
+      changed_when: false
+
+    - name: Configure full-mesh Spock subscriptions (3-node mode)
+      ansible.builtin.shell: |
+        {% for peer in groups['db_nodes'] if peer != inventory_hostname %}
+        {{ pg_prefix }}/bin/psql -U postgres -d {{ pg_db }} -c "
+          DO \$\$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM spock.subscription WHERE sub_name = 'sub_{{ inventory_hostname | replace('-', '_') }}_{{ peer | replace('-', '_') }}') THEN
+              PERFORM spock.sub_create(
+                subscription_name := 'sub_{{ inventory_hostname | replace('-', '_') }}_{{ peer | replace('-', '_') }}',
+                provider_dsn := 'host={{ hostvars[peer].ansible_host }} port=5432 dbname={{ pg_db }} user={{ pg_bench_user }} password={{ pg_bench_password }}',
+                replication_sets := ARRAY['default', 'default_insert_only', 'ddl_sql'],
+                synchronize_structure := false,
+                synchronize_data := false
+              );
+            END IF;
+          END \$\$;
+        "
+        {% endfor %}
+      become_user: postgres
+      when: not (single_node | bool)
+      changed_when: false
+
+    - name: Install postgres_exporter {{ postgres_exporter_version }}
+      ansible.builtin.unarchive:
+        src: "https://github.com/prometheus-community/postgres_exporter/releases/download/v{{ postgres_exporter_version }}/postgres_exporter-{{ postgres_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}.tar.gz"
+        dest: /tmp
+        remote_src: true
+        creates: "/tmp/postgres_exporter-{{ postgres_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}/postgres_exporter"
+
+    - name: Install postgres_exporter binary and custom Spock queries
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "{{ item.mode }}"
+        remote_src: "{{ item.remote_src | default(false) }}"
+      loop:
+        - { src: "/tmp/postgres_exporter-{{ postgres_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}/postgres_exporter", dest: "/usr/local/bin/postgres_exporter", mode: "0755", remote_src: true }
+        - { src: "../../monitoring/exporters/postgres_spock_queries.yaml", dest: "/etc/postgres_exporter_queries.yaml", mode: "0644", remote_src: false }
+
+    - name: Create postgres_exporter systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/postgres_exporter.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus PostgreSQL & Spock Exporter
+          After=pgedge-postgres.service
+
+          [Service]
+          Type=simple
+          User=postgres
+          Environment="DATA_SOURCE_NAME=postgresql://{{ pg_bench_user }}:{{ pg_bench_password }}@127.0.0.1:5432/{{ pg_db }}?sslmode=disable"
+          ExecStart=/usr/local/bin/postgres_exporter --web.listen-address={{ ansible_host }}:9187 --extend.query-path=/etc/postgres_exporter_queries.yaml
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart postgres_exporter
+
+    - name: Enable and start postgres_exporter
+      ansible.builtin.systemd:
+        name: postgres_exporter
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Restart pgedge-postgres
+      ansible.builtin.systemd:
+        name: pgedge-postgres
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart postgres_exporter
+      ansible.builtin.systemd:
+        name: postgres_exporter
+        state: restarted
+        daemon_reload: true
+
+- name: Activate pgEdge Prometheus targets on Server D (bench-mon)
+  hosts: monitor_bench
+  become: true
+  tasks:
+    - name: Copy pgedge.json to active_db.json
+      ansible.builtin.copy:
+        src: /etc/prometheus/targets/pgedge.json
+        dest: /etc/prometheus/targets/active_db.json
+        remote_src: true
+        owner: prometheus
+        group: prometheus
+        mode: "0644"

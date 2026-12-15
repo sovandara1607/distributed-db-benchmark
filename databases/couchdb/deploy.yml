@@ -1,0 +1,106 @@
+---
+- name: Phase 4B - Deploy Apache CouchDB 3.5 Standalone Edge Mesh
+  hosts: db_nodes
+  become: true
+  vars:
+    couch_admin_user: "admin"
+    couch_admin_password: "{{ lookup('env', 'COUCH_PASS') | default('BenchEdge2026!', true) }}"
+    couch_cookie: "{{ lookup('env', 'COUCH_COOKIE') | default('edge_bench_cookie_2026', true) }}"
+    single_node: false
+
+  tasks:
+    - name: Skip node-b and node-c when single_node baseline mode is requested
+      ansible.builtin.meta: end_host
+      when:
+        - single_node | bool
+        - inventory_hostname != 'node-a'
+
+    - name: Install Apache CouchDB APT key and repository (Ubuntu 24.04 noble)
+      ansible.builtin.shell: |
+        mkdir -p /etc/apt/keyrings
+        curl -fsSL https://couchdb.apache.org/repo/keys.asc | gpg --dearmor -o /etc/apt/keyrings/couchdb-archive-keyring.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/couchdb-archive-keyring.gpg] https://apache.jfrog.io/artifactory/couchdb-deb/ noble main" > /etc/apt/sources.list.d/couchdb.list
+      args:
+        creates: /etc/apt/sources.list.d/couchdb.list
+
+    - name: Preseed debconf for non-interactive standalone CouchDB install
+      ansible.builtin.debconf:
+        name: couchdb
+        question: "{{ item.q }}"
+        value: "{{ item.v }}"
+        vtype: "{{ item.t }}"
+      loop:
+        - { q: "couchdb/mode", v: "standalone", t: "select" }
+        - { q: "couchdb/bindaddress", v: "{{ ansible_host }}", t: "string" }
+        - { q: "couchdb/cookie", v: "{{ couch_cookie }}", t: "string" }
+        - { q: "couchdb/adminpass", v: "{{ couch_admin_password }}", t: "password" }
+        - { q: "couchdb/adminpass_again", v: "{{ couch_admin_password }}", t: "password" }
+
+    - name: Install couchdb package
+      ansible.builtin.apt:
+        update_cache: true
+        name: couchdb
+        state: present
+
+    - name: Render CouchDB local.ini with Prometheus port 17986 on private IP
+      ansible.builtin.template:
+        src: local.ini.j2
+        dest: /opt/couchdb/etc/local.d/99-edge-bench.ini
+        owner: couchdb
+        group: couchdb
+        mode: "0640"
+      notify: Restart couchdb
+
+    - name: Ensure couchdb service is enabled and running
+      ansible.builtin.systemd:
+        name: couchdb
+        enabled: true
+        state: started
+
+    - name: Flush handlers before initializing replication
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for CouchDB /_up on private IP
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:5984/_up"
+        status_code: 200
+      retries: 10
+      delay: 2
+
+  handlers:
+    - name: Restart couchdb
+      ansible.builtin.systemd:
+        name: couchdb
+        state: restarted
+
+- name: Initialize CouchDB Databases, Replication Mesh & Prometheus Target
+  hosts: monitor_bench
+  become: true
+  vars:
+    couch_admin_user: "admin"
+    couch_admin_password: "{{ lookup('env', 'COUCH_PASS') | default('BenchEdge2026!', true) }}"
+    single_node: false
+
+  tasks:
+    - name: Copy init-replication.sh to bench-mon
+      ansible.builtin.copy:
+        src: init-replication.sh
+        dest: /usr/local/sbin/couchdb-init-replication.sh
+        mode: "0750"
+
+    - name: Run CouchDB database & _replicator mesh initialization
+      ansible.builtin.command: >
+        /usr/local/sbin/couchdb-init-replication.sh {{ '--single-node' if (single_node | bool) else '' }}
+      environment:
+        COUCH_USER: "{{ couch_admin_user }}"
+        COUCH_PASS: "{{ couch_admin_password }}"
+      changed_when: true
+
+    - name: Activate couchdb.json Prometheus target
+      ansible.builtin.copy:
+        src: /etc/prometheus/targets/couchdb.json
+        dest: /etc/prometheus/targets/active_db.json
+        remote_src: true
+        owner: prometheus
+        group: prometheus
+        mode: "0644"

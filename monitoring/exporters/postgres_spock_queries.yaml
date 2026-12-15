@@ -1,0 +1,61 @@
+# Custom queries for postgres_exporter (--extend.query-path)
+# Captures PostgreSQL replication slots and pgEdge Spock multi-master metrics
+
+pg_replication_slot_lag:
+  query: |
+    SELECT
+      slot_name,
+      COALESCE(database, 'unknown') AS database,
+      CASE WHEN active THEN 1 ELSE 0 END AS active,
+      COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn), 0) AS wal_lag_bytes
+    FROM pg_replication_slots
+    WHERE slot_type = 'logical';
+  metrics:
+    - slot_name:
+        usage: "LABEL"
+        description: "Logical replication slot name"
+    - database:
+        usage: "LABEL"
+        description: "Database associated with slot"
+    - active:
+        usage: "GAUGE"
+        description: "1 if replication slot is currently active"
+    - wal_lag_bytes:
+        usage: "GAUGE"
+        description: "Unflushed WAL lag in bytes retained by slot"
+
+spock_subscription_status:
+  query: |
+    SELECT
+      sub_name,
+      status
+    FROM spock.subscription_status;
+  metrics:
+    - sub_name:
+        usage: "LABEL"
+        description: "Spock subscription name"
+    - status:
+        usage: "LABEL"
+        description: "Subscription operational status"
+
+spock_subscription_stats:
+  query: |
+    SELECT
+      sub_name,
+      COALESCE(n_applied_tx, 0) AS applied_tx_total,
+      COALESCE(n_conflicts, 0) AS conflicts_total,
+      COALESCE(n_errors, 0) AS errors_total
+    FROM spock.subscription_stats;
+  metrics:
+    - sub_name:
+        usage: "LABEL"
+        description: "Spock subscription name"
+    - applied_tx_total:
+        usage: "COUNTER"
+        description: "Total transactions applied by Spock subscription"
+    - conflicts_total:
+        usage: "COUNTER"
+        description: "Total replication conflicts handled by Spock"
+    - errors_total:
+        usage: "COUNTER"
+        description: "Total apply/sync errors recorded by Spock"

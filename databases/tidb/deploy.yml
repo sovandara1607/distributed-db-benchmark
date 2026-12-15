@@ -1,0 +1,131 @@
+---
+- name: Phase 4D (Part 1) - Prepare DB Nodes for TiDB / TiKV
+  hosts: db_nodes
+  become: true
+  vars:
+    single_node: false
+
+  tasks:
+    - name: Skip node-b and node-c when single_node baseline mode is requested
+      ansible.builtin.meta: end_host
+      when:
+        - single_node | bool
+        - inventory_hostname != 'node-a'
+
+    - name: Disable Transparent Huge Pages (THP) for TiKV latency stability
+      ansible.builtin.shell: |
+        if [ -f /sys/kernel/mm/transparent_hugepage/enabled ]; then
+          echo never > /sys/kernel/mm/transparent_hugepage/enabled
+        fi
+        if [ -f /sys/kernel/mm/transparent_hugepage/defrag ]; then
+          echo never > /sys/kernel/mm/transparent_hugepage/defrag
+        fi
+      changed_when: false
+
+    - name: Create TiDB deploy and data directories owned by ansible_user
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0755"
+      loop:
+        - /tidb-deploy
+        - /tidb-data
+
+- name: Phase 4D (Part 2) - Install TiUP & Deploy TiDB v8.5 LTS from Server D (bench-mon)
+  hosts: monitor_bench
+  become: true
+  vars:
+    tidb_version: "v8.5.0"
+    cluster_name: "tidb-edge"
+    single_node: false
+
+  tasks:
+    - name: Install mysql-client on bench-mon for schema init and verification
+      ansible.builtin.apt:
+        update_cache: true
+        name: mysql-client
+        state: present
+
+    - name: Install TiUP for ansible_user on bench-mon
+      ansible.builtin.shell: |
+        curl --proto '=https' --tlsv1.2 -sSf https://tiup-mirrors.pingcap.com/install.sh | sh
+      become_user: "{{ ansible_user }}"
+      args:
+        creates: "/home/{{ ansible_user }}/.tiup/bin/tiup"
+
+    - name: Install tiup cluster component
+      ansible.builtin.command: "/home/{{ ansible_user }}/.tiup/bin/tiup install cluster"
+      become_user: "{{ ansible_user }}"
+      changed_when: false
+
+    - name: Copy selected topology file ({{ hardware_profile | default('8gb') }}) to bench-mon
+      ansible.builtin.copy:
+        src: "topology-{{ hardware_profile | default('8gb') }}.yaml"
+        dest: /tmp/tidb-topology.yaml
+        owner: "{{ ansible_user }}"
+        mode: "0644"
+      when: not (single_node | bool)
+
+    - name: Write single-node TiDB topology for Test 1 baseline
+      ansible.builtin.copy:
+        dest: /tmp/tidb-topology.yaml
+        owner: "{{ ansible_user }}"
+        mode: "0644"
+        content: |
+          global:
+            user: "{{ ansible_user }}"
+            ssh_port: 22
+            deploy_dir: "/tidb-deploy"
+            data_dir: "/tidb-data"
+          server_configs:
+            pd:
+              replication.max-replicas: 1
+            tidb:
+              mem-quota-query: {{ 1073741824 if (hardware_profile | default('8gb')) == '8gb' else 536870912 }}
+            tikv:
+              storage.block-cache.capacity: "{{ '2GB' if (hardware_profile | default('8gb')) == '8gb' else '512MB' }}"
+          pd_servers:
+            - host: 10.10.0.11
+          tidb_servers:
+            - host: 10.10.0.11
+          tikv_servers:
+            - host: 10.10.0.11
+      when: single_node | bool
+
+    - name: Deploy TiDB {{ tidb_version }} cluster via TiUP
+      ansible.builtin.command: >
+        /home/{{ ansible_user }}/.tiup/bin/tiup cluster deploy {{ cluster_name }} {{ tidb_version }} /tmp/tidb-topology.yaml --yes
+      become_user: "{{ ansible_user }}"
+      args:
+        creates: "/home/{{ ansible_user }}/.tiup/storage/cluster/clusters/{{ cluster_name }}/meta.yaml"
+
+    - name: Start TiDB cluster via TiUP
+      ansible.builtin.command: >
+        /home/{{ ansible_user }}/.tiup/bin/tiup cluster start {{ cluster_name }}
+      become_user: "{{ ansible_user }}"
+      changed_when: true
+
+    - name: Copy and apply init-schema.sql to TiDB (10.10.0.11:4000)
+      ansible.builtin.copy:
+        src: init-schema.sql
+        dest: /tmp/tidb_init_schema.sql
+        mode: "0644"
+
+    - name: Execute init-schema.sql on TiDB
+      ansible.builtin.shell: "mysql -h 10.10.0.11 -P 4000 -u root < /tmp/tidb_init_schema.sql"
+      retries: 6
+      delay: 5
+      register: tidb_init
+      until: tidb_init.rc == 0
+      changed_when: true
+
+    - name: Activate tidb.json Prometheus target
+      ansible.builtin.copy:
+        src: /etc/prometheus/targets/tidb.json
+        dest: /etc/prometheus/targets/active_db.json
+        remote_src: true
+        owner: prometheus
+        group: prometheus
+        mode: "0644"

@@ -1,0 +1,300 @@
+---
+- name: Phase 3 - Deploy Node Exporter Across All Hosts
+  hosts: all
+  become: true
+  vars:
+    node_exporter_version: "1.8.2"
+    arch_map:
+      x86_64: "amd64"
+      aarch64: "arm64"
+
+  tasks:
+    - name: Create node_exporter system user
+      ansible.builtin.user:
+        name: node_exporter
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Download and unpack node_exporter {{ node_exporter_version }}
+      ansible.builtin.unarchive:
+        src: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}.tar.gz"
+        dest: /tmp
+        remote_src: true
+        creates: "/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}/node_exporter"
+
+    - name: Install node_exporter binary
+      ansible.builtin.copy:
+        src: "/tmp/node_exporter-{{ node_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}/node_exporter"
+        dest: /usr/local/bin/node_exporter
+        owner: root
+        group: root
+        mode: "0755"
+        remote_src: true
+
+    - name: Configure node_exporter systemd unit bound to private IP
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/node_exporter.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus Node Exporter
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          User=node_exporter
+          Group=node_exporter
+          Type=simple
+          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ ansible_host }}:9100 --collector.systemd
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart node_exporter
+
+    - name: Enable and start node_exporter
+      ansible.builtin.systemd:
+        name: node_exporter
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Restart node_exporter
+      ansible.builtin.systemd:
+        name: node_exporter
+        state: restarted
+        daemon_reload: true
+
+- name: Phase 3 - Deploy Prometheus, Pushgateway, and Grafana on Server D (bench-mon)
+  hosts: monitor_bench
+  become: true
+  vars:
+    prometheus_version: "2.55.1"
+    pushgateway_version: "1.10.0"
+    arch_map:
+      x86_64: "amd64"
+      aarch64: "arm64"
+
+  tasks:
+    - name: Create prometheus system user and directories
+      ansible.builtin.user:
+        name: prometheus
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Ensure Prometheus directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: prometheus
+        group: prometheus
+        mode: "0755"
+      loop:
+        - /etc/prometheus
+        - /etc/prometheus/targets
+        - /var/lib/prometheus
+
+    - name: Download and unpack Prometheus {{ prometheus_version }}
+      ansible.builtin.unarchive:
+        src: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-{{ arch_map[ansible_architecture] }}.tar.gz"
+        dest: /tmp
+        remote_src: true
+        creates: "/tmp/prometheus-{{ prometheus_version }}.linux-{{ arch_map[ansible_architecture] }}/prometheus"
+
+    - name: Install prometheus and promtool binaries
+      ansible.builtin.copy:
+        src: "/tmp/prometheus-{{ prometheus_version }}.linux-{{ arch_map[ansible_architecture] }}/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+        remote_src: true
+      loop:
+        - prometheus
+        - promtool
+
+    - name: Copy Prometheus config, alerts, and target discovery files
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+      loop:
+        - { src: "prometheus/prometheus.yml", dest: "/etc/prometheus/prometheus.yml" }
+        - { src: "prometheus/alerts.yml", dest: "/etc/prometheus/alerts.yml" }
+      notify: Restart prometheus
+
+    - name: Copy Prometheus file_sd target files
+      ansible.builtin.copy:
+        src: "prometheus/targets/"
+        dest: "/etc/prometheus/targets/"
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+
+    - name: Configure Prometheus systemd unit inside monitoring.slice
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/prometheus.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus Monitoring Server
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          User=prometheus
+          Group=prometheus
+          Slice=monitoring.slice
+          Type=simple
+          ExecStart=/usr/local/bin/prometheus \
+            --config.file=/etc/prometheus/prometheus.yml \
+            --storage.tsdb.path=/var/lib/prometheus \
+            --storage.tsdb.retention.time=30d \
+            --web.listen-address=0.0.0.0:9090 \
+            --web.enable-lifecycle
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart prometheus
+
+    - name: Download and unpack Pushgateway {{ pushgateway_version }}
+      ansible.builtin.unarchive:
+        src: "https://github.com/prometheus/pushgateway/releases/download/v{{ pushgateway_version }}/pushgateway-{{ pushgateway_version }}.linux-{{ arch_map[ansible_architecture] }}.tar.gz"
+        dest: /tmp
+        remote_src: true
+        creates: "/tmp/pushgateway-{{ pushgateway_version }}.linux-{{ arch_map[ansible_architecture] }}/pushgateway"
+
+    - name: Install Pushgateway binary
+      ansible.builtin.copy:
+        src: "/tmp/pushgateway-{{ pushgateway_version }}.linux-{{ arch_map[ansible_architecture] }}/pushgateway"
+        dest: /usr/local/bin/pushgateway
+        owner: root
+        group: root
+        mode: "0755"
+        remote_src: true
+
+    - name: Configure Pushgateway systemd unit inside monitoring.slice
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pushgateway.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus Pushgateway
+          After=network-online.target
+
+          [Service]
+          User=prometheus
+          Group=prometheus
+          Slice=monitoring.slice
+          Type=simple
+          ExecStart=/usr/local/bin/pushgateway --web.listen-address={{ ansible_host }}:9091
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart pushgateway
+
+    - name: Add Grafana APT GPG key and repository
+      ansible.builtin.shell: |
+        mkdir -p /etc/apt/keyrings
+        wget -q -O - https://apt.grafana.com/gpg.key | gpg --dearmor -o /etc/apt/keyrings/grafana.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
+      args:
+        creates: /etc/apt/sources.list.d/grafana.list
+
+    - name: Install Grafana OSS package
+      ansible.builtin.apt:
+        update_cache: true
+        name: grafana
+        state: present
+
+    - name: Place Grafana server inside monitoring.slice
+      ansible.builtin.file:
+        path: /etc/systemd/system/grafana-server.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Write Grafana systemd slice override
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/grafana-server.service.d/slice.conf
+        mode: "0644"
+        content: |
+          [Service]
+          Slice=monitoring.slice
+      notify: Restart grafana
+
+    - name: Ensure Grafana dashboard directory exists
+      ansible.builtin.file:
+        path: /var/lib/grafana/dashboards
+        state: directory
+        owner: grafana
+        group: grafana
+        mode: "0755"
+
+    - name: Copy Grafana datasource and dashboard provisioning configs
+      ansible.builtin.copy:
+        src: "grafana/provisioning/"
+        dest: "/etc/grafana/provisioning/"
+        owner: root
+        group: grafana
+        mode: "0640"
+      notify: Restart grafana
+
+    - name: Copy 5 Grafana dashboard JSON files
+      ansible.builtin.copy:
+        src: "grafana/dashboards/"
+        dest: "/var/lib/grafana/dashboards/"
+        owner: grafana
+        group: grafana
+        mode: "0644"
+      notify: Restart grafana
+
+    - name: Enable and start Prometheus, Pushgateway, and Grafana
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - prometheus
+        - pushgateway
+        - grafana-server
+
+    - name: Validate Prometheus, Pushgateway, and Grafana health endpoints
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        status_code: 200
+      loop:
+        - "http://127.0.0.1:9090/-/healthy"
+        - "http://{{ ansible_host }}:9091/-/healthy"
+        - "http://127.0.0.1:3000/api/health"
+      retries: 5
+      delay: 3
+
+  handlers:
+    - name: Restart prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart pushgateway
+      ansible.builtin.systemd:
+        name: pushgateway
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        state: restarted
+        daemon_reload: true

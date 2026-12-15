@@ -1,0 +1,6 @@
+# TYPE  DATABASE        USER            ADDRESS                 METHOD
+local   all             all                                     peer
+host    all             all             127.0.0.1/32            scram-sha-256
+host    all             all             {{ private_subnet }}    scram-sha-256
+host    replication     all             127.0.0.1/32            scram-sha-256
+host    replication     all             {{ private_subnet }}    scram-sha-256

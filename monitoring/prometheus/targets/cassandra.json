@@ -1,0 +1,14 @@
+[
+  {
+    "targets": ["10.10.0.11:7070"],
+    "labels": { "node": "node-a", "technology": "cassandra" }
+  },
+  {
+    "targets": ["10.10.0.12:7070"],
+    "labels": { "node": "node-b", "technology": "cassandra" }
+  },
+  {
+    "targets": ["10.10.0.13:7070"],
+    "labels": { "node": "node-c", "technology": "cassandra" }
+  }
+]

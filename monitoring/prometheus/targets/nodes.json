@@ -1,0 +1,18 @@
+[
+  {
+    "targets": ["10.10.0.11:9100"],
+    "labels": { "node": "node-a", "role": "db_node" }
+  },
+  {
+    "targets": ["10.10.0.12:9100"],
+    "labels": { "node": "node-b", "role": "db_node" }
+  },
+  {
+    "targets": ["10.10.0.13:9100"],
+    "labels": { "node": "node-c", "role": "db_node" }
+  },
+  {
+    "targets": ["10.10.0.14:9100"],
+    "labels": { "node": "bench-mon", "role": "monitor_bench" }
+  }
+]

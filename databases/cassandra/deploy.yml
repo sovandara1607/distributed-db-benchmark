@@ -1,0 +1,157 @@
+---
+- name: Phase 4C - Deploy Apache Cassandra 5.0 + Prometheus JMX Exporter
+  hosts: db_nodes
+  become: true
+  serial: 1
+  vars:
+    jmx_exporter_version: "1.0.1"
+    single_node: false
+
+  tasks:
+    - name: Skip node-b and node-c when single_node baseline mode is requested
+      ansible.builtin.meta: end_host
+      when:
+        - single_node | bool
+        - inventory_hostname != 'node-a'
+
+    - name: Disable swap immediately for Cassandra JVM stability
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+
+    - name: Install OpenJDK 17 and prerequisites
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - openjdk-17-jdk
+          - apt-transport-https
+          - curl
+          - gnupg
+        state: present
+
+    - name: Add Apache Cassandra 5.0 Debian repository
+      ansible.builtin.shell: |
+        mkdir -p /etc/apt/keyrings
+        curl -fsSL https://downloads.apache.org/cassandra/KEYS | gpg --dearmor -o /etc/apt/keyrings/cassandra.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/cassandra.gpg] https://debian.cassandra.apache.org 50x main" > /etc/apt/sources.list.d/cassandra.sources.list
+      args:
+        creates: /etc/apt/sources.list.d/cassandra.sources.list
+
+    - name: Install cassandra package
+      ansible.builtin.apt:
+        update_cache: true
+        name: cassandra
+        state: present
+
+    - name: Stop cassandra before reconfiguring cluster settings
+      ansible.builtin.systemd:
+        name: cassandra
+        state: stopped
+
+    - name: Ensure /opt/jmx_exporter directory exists
+      ansible.builtin.file:
+        path: /opt/jmx_exporter
+        state: directory
+        owner: cassandra
+        group: cassandra
+        mode: "0755"
+
+    - name: Download Prometheus JMX Exporter Java Agent {{ jmx_exporter_version }}
+      ansible.builtin.get_url:
+        url: "https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/{{ jmx_exporter_version }}/jmx_prometheus_javaagent-{{ jmx_exporter_version }}.jar"
+        dest: /opt/jmx_exporter/jmx_prometheus_javaagent.jar
+        owner: cassandra
+        group: cassandra
+        mode: "0644"
+
+    - name: Copy Cassandra JMX Exporter configuration
+      ansible.builtin.copy:
+        src: ../../monitoring/exporters/cassandra-jmx-config.yaml
+        dest: /opt/jmx_exporter/cassandra-jmx-config.yaml
+        owner: cassandra
+        group: cassandra
+        mode: "0644"
+
+    - name: Attach JMX Exporter agent in cassandra-env.sh
+      ansible.builtin.lineinfile:
+        path: /etc/cassandra/cassandra-env.sh
+        regexp: 'jmx_prometheus_javaagent\.jar'
+        line: 'JVM_OPTS="$JVM_OPTS -javaagent:/opt/jmx_exporter/jmx_prometheus_javaagent.jar={{ ansible_host }}:7070:/opt/jmx_exporter/cassandra-jmx-config.yaml"'
+
+    - name: Configure cassandra-rackdc.properties for dc1/rack1
+      ansible.builtin.copy:
+        dest: /etc/cassandra/cassandra-rackdc.properties
+        owner: cassandra
+        group: cassandra
+        mode: "0644"
+        content: |
+          dc=dc1
+          rack=rack1
+
+    - name: Render cassandra.yaml and jvm17-server.options
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/cassandra/{{ item.dest }}"
+        owner: cassandra
+        group: cassandra
+        mode: "0644"
+      loop:
+        - { src: "cassandra.yaml.j2", dest: "cassandra.yaml" }
+        - { src: "jvm17-server.options.j2", dest: "jvm17-server.options" }
+
+    - name: Clean initial system data if switching cluster name
+      ansible.builtin.file:
+        path: /var/lib/cassandra/data/system
+        state: absent
+      when: false
+
+    - name: Enable and start cassandra serially
+      ansible.builtin.systemd:
+        name: cassandra
+        enabled: true
+        state: started
+
+    - name: Wait for Cassandra CQL port 9042 to listen
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: 9042
+        timeout: 120
+
+- name: Initialize Cassandra Keyspace & Activate Prometheus Target
+  hosts: monitor_bench
+  become: true
+  vars:
+    single_node: false
+
+  tasks:
+    - name: Copy init-schema.cql to node-a and apply via cqlsh
+      ansible.builtin.copy:
+        src: init-schema.cql
+        dest: /tmp/cassandra_init_schema.cql
+        mode: "0644"
+      delegate_to: node-a
+
+    - name: Adjust replication factor to 1 if single_node mode
+      ansible.builtin.replace:
+        path: /tmp/cassandra_init_schema.cql
+        regexp: "'dc1': 3"
+        replace: "'dc1': 1"
+      delegate_to: node-a
+      when: single_node | bool
+
+    - name: Execute init-schema.cql on node-a
+      ansible.builtin.command: "cqlsh 10.10.0.11 -f /tmp/cassandra_init_schema.cql"
+      delegate_to: node-a
+      retries: 5
+      delay: 5
+      register: cql_init
+      until: cql_init.rc == 0
+      changed_when: true
+
+    - name: Activate cassandra.json Prometheus target
+      ansible.builtin.copy:
+        src: /etc/prometheus/targets/cassandra.json
+        dest: /etc/prometheus/targets/active_db.json
+        remote_src: true
+        owner: prometheus
+        group: prometheus
+        mode: "0644"

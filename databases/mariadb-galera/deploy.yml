@@ -1,0 +1,170 @@
+---
+- name: Phase 4E (Part 1) - Install MariaDB 11.8 LTS, Galera 4 & mysqld_exporter
+  hosts: db_nodes
+  become: true
+  vars:
+    mariadb_version: "mariadb-11.8"
+    mysqld_exporter_version: "0.16.0"
+    galera_sst_password: "{{ lookup('env', 'GALERA_SST_PASS') | default('SstEdge2026!', true) }}"
+    exporter_password: "{{ lookup('env', 'MYSQL_EXPORTER_PASS') | default('ExporterEdge2026!', true) }}"
+    single_node: false
+    arch_map:
+      x86_64: "amd64"
+      aarch64: "arm64"
+
+  tasks:
+    - name: Skip node-b and node-c when single_node baseline mode is requested
+      ansible.builtin.meta: end_host
+      when:
+        - single_node | bool
+        - inventory_hostname != 'node-a'
+
+    - name: Configure official MariaDB {{ mariadb_version }} APT repository
+      ansible.builtin.shell: |
+        curl -LsSO https://r.mariadb.com/downloads/mariadb_repo_setup
+        chmod +x mariadb_repo_setup
+        ./mariadb_repo_setup --mariadb-server-version="{{ mariadb_version }}"
+        rm -f mariadb_repo_setup
+      args:
+        creates: /etc/apt/sources.list.d/mariadb.list
+
+    - name: Install MariaDB Server, Client, Backup, and Galera 4
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - mariadb-server
+          - mariadb-client
+          - mariadb-backup
+          - galera-4
+        state: present
+
+    - name: Stop mariadb before bootstrapping Galera cluster
+      ansible.builtin.systemd:
+        name: mariadb
+        state: stopped
+
+    - name: Render 60-galera.cnf
+      ansible.builtin.template:
+        src: 60-galera.cnf.j2
+        dest: /etc/mysql/mariadb.conf.d/60-galera.cnf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Bootstrap primary Galera node (node-a) or start standalone MariaDB
+      ansible.builtin.command: "{{ 'systemctl start mariadb' if (single_node | bool) else 'galera_new_cluster' }}"
+      when: inventory_hostname == 'node-a'
+      changed_when: true
+
+    - name: Install mysqld_exporter {{ mysqld_exporter_version }}
+      ansible.builtin.unarchive:
+        src: "https://github.com/prometheus/mysqld_exporter/releases/download/v{{ mysqld_exporter_version }}/mysqld_exporter-{{ mysqld_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}.tar.gz"
+        dest: /tmp
+        remote_src: true
+        creates: "/tmp/mysqld_exporter-{{ mysqld_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}/mysqld_exporter"
+
+    - name: Install mysqld_exporter binary
+      ansible.builtin.copy:
+        src: "/tmp/mysqld_exporter-{{ mysqld_exporter_version }}.linux-{{ arch_map[ansible_architecture] }}/mysqld_exporter"
+        dest: /usr/local/bin/mysqld_exporter
+        mode: "0755"
+        remote_src: true
+
+    - name: Create /etc/mysqld_exporter directory and credentials file
+      ansible.builtin.file:
+        path: /etc/mysqld_exporter
+        state: directory
+        mode: "0750"
+
+    - name: Write mysqld_exporter .my.cnf
+      ansible.builtin.copy:
+        dest: /etc/mysqld_exporter/.my.cnf
+        mode: "0600"
+        content: |
+          [client]
+          user=exporter
+          password={{ exporter_password }}
+          host=127.0.0.1
+          port=3306
+
+    - name: Create mysqld_exporter systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mysqld_exporter.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus MariaDB Galera Exporter
+          After=mariadb.service
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/local/bin/mysqld_exporter \
+            --config.my-cnf=/etc/mysqld_exporter/.my.cnf \
+            --web.listen-address={{ ansible_host }}:9104 \
+            --collect.info_schema.innodb_metrics
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+
+- name: Phase 4E (Part 2) - Apply Schema on node-a and Join node-b / node-c
+  hosts: db_nodes
+  become: true
+  serial: 1
+  vars:
+    single_node: false
+
+  tasks:
+    - name: Skip node-b and node-c when single_node baseline mode is requested
+      ansible.builtin.meta: end_host
+      when:
+        - single_node | bool
+        - inventory_hostname != 'node-a'
+
+    - name: Copy and apply init-schema.sql on node-a before peers join
+      ansible.builtin.copy:
+        src: init-schema.sql
+        dest: /tmp/galera_init_schema.sql
+        mode: "0644"
+      when: inventory_hostname == 'node-a'
+
+    - name: Execute init-schema.sql on node-a
+      ansible.builtin.shell: "mariadb < /tmp/galera_init_schema.sql"
+      when: inventory_hostname == 'node-a'
+      changed_when: true
+
+    - name: Join secondary Galera nodes sequentially (node-b, then node-c)
+      ansible.builtin.systemd:
+        name: mariadb
+        enabled: true
+        state: started
+      when:
+        - inventory_hostname != 'node-a'
+        - not (single_node | bool)
+
+    - name: Enable mariadb on node-a
+      ansible.builtin.systemd:
+        name: mariadb
+        enabled: true
+      when: inventory_hostname == 'node-a'
+
+    - name: Enable and start mysqld_exporter
+      ansible.builtin.systemd:
+        name: mysqld_exporter
+        enabled: true
+        state: started
+        daemon_reload: true
+
+- name: Activate MariaDB Galera Prometheus Target on Server D (bench-mon)
+  hosts: monitor_bench
+  become: true
+  tasks:
+    - name: Copy mariadb-galera.json to active_db.json
+      ansible.builtin.copy:
+        src: /etc/prometheus/targets/mariadb-galera.json
+        dest: /etc/prometheus/targets/active_db.json
+        remote_src: true
+        owner: prometheus
+        group: prometheus
+        mode: "0644"

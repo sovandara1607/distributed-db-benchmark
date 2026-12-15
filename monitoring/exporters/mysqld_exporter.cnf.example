@@ -1,0 +1,11 @@
+# Example credentials file for Prometheus mysqld_exporter (/etc/mysqld_exporter/.my.cnf)
+# Create dedicated least-privilege monitoring user in MariaDB during Phase 4:
+#   CREATE USER 'exporter'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME_STRONG_PASSWORD' WITH MAX_USER_CONNECTIONS 5;
+#   GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'127.0.0.1';
+#   FLUSH PRIVILEGES;
+
+[client]
+user=exporter
+password=CHANGE_ME_STRONG_PASSWORD
+host=127.0.0.1
+port=3306

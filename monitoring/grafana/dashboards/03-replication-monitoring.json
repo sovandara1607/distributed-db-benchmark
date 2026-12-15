@@ -1,0 +1,71 @@
+{
+  "uid": "ddb-repl-03",
+  "title": "03 - Replication Monitoring",
+  "tags": ["distributed-db", "replication"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "pgEdge Spock WAL Lag (Bytes) & Conflicts",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "pg_replication_slot_lag_wal_lag_bytes", "legendFormat": "WAL lag {{node}} {{slot_name}}" },
+        { "refId": "B", "expr": "rate(spock_subscription_stats_conflicts_total[1m])", "legendFormat": "Conflicts/s {{node}} {{sub_name}}" },
+        { "refId": "C", "expr": "rate(spock_subscription_stats_errors_total[1m])", "legendFormat": "Errors/s {{node}} {{sub_name}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Apache CouchDB Replicator Jobs (Pending / Running / Crashed)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "couch_replicator_jobs_pending", "legendFormat": "Pending {{node}}" },
+        { "refId": "B", "expr": "couch_replicator_jobs_running", "legendFormat": "Running {{node}}" },
+        { "refId": "C", "expr": "rate(couch_replicator_jobs_crashed[1m])", "legendFormat": "Crashed/s {{node}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Apache Cassandra Hints & Dropped Messages",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "cassandra_storage_totalhintsinprogress_value", "legendFormat": "Hints in progress {{node}}" },
+        { "refId": "B", "expr": "rate(cassandra_storage_totalhints_count[1m])", "legendFormat": "Hints generated/s {{node}}" },
+        { "refId": "C", "expr": "cassandra_dropped_messages_oneminuterate", "legendFormat": "Dropped {{message_type}} {{node}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "MariaDB Galera wsrep Queue, Flow Control & Certification Failures",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "mysql_global_status_wsrep_local_recv_queue", "legendFormat": "Recv queue {{node}}" },
+        { "refId": "B", "expr": "mysql_global_status_wsrep_flow_control_paused", "legendFormat": "Flow control paused {{node}}" },
+        { "refId": "C", "expr": "rate(mysql_global_status_wsrep_local_cert_failures[1m])", "legendFormat": "Cert failures/s {{node}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "TiKV Raft Apply & Append P95 Latency (ms)",
+      "gridPos": { "x": 0, "y": 16, "w": 24, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, node) (rate(tikv_raftstore_append_log_duration_seconds_bucket[1m]))) * 1000", "legendFormat": "TiKV Raft Append P95 {{node}}" },
+        { "refId": "B", "expr": "histogram_quantile(0.95, sum by (le, node) (rate(tikv_raftstore_apply_log_duration_seconds_bucket[1m]))) * 1000", "legendFormat": "TiKV Raft Apply P95 {{node}}" }
+      ]
+    }
+  ]
+}

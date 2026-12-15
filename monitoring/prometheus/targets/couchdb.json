@@ -1,0 +1,14 @@
+[
+  {
+    "targets": ["10.10.0.11:17986"],
+    "labels": { "node": "node-a", "technology": "couchdb", "__metrics_path__": "/_prometheus" }
+  },
+  {
+    "targets": ["10.10.0.12:17986"],
+    "labels": { "node": "node-b", "technology": "couchdb", "__metrics_path__": "/_prometheus" }
+  },
+  {
+    "targets": ["10.10.0.13:17986"],
+    "labels": { "node": "node-c", "technology": "couchdb", "__metrics_path__": "/_prometheus" }
+  }
+]

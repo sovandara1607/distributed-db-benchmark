@@ -1,0 +1,25 @@
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.csr
+vault_pass
+*vault*.yml
+
+# Python
+__pycache__/
+.venv/
+venv/
+*.pyc
+*.pyo
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+
+# Temporary benchmark artifacts
+results/raw/*.tmp
+*.log

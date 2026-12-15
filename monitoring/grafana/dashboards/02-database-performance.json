@@ -1,0 +1,95 @@
+{
+  "uid": "ddb-perf-02",
+  "title": "02 - Database Performance",
+  "tags": ["distributed-db", "performance"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(up{job=\"active_database\"}, node)",
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Active Client Connections",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "sum by (node) (pg_stat_activity_count{node=~\"$node\"})", "legendFormat": "pgEdge {{node}}" },
+        { "refId": "B", "expr": "mysql_global_status_threads_connected{node=~\"$node\"}", "legendFormat": "Galera {{node}}" },
+        { "refId": "C", "expr": "tidb_server_connections{node=~\"$node\"}", "legendFormat": "TiDB {{node}}" },
+        { "refId": "D", "expr": "couchdb_httpd_clients_requesting_changes{node=~\"$node\"}", "legendFormat": "CouchDB {{node}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Read Operations / sec",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (node) (rate(pg_stat_database_tup_fetched{node=~\"$node\"}[1m]))", "legendFormat": "pgEdge rows/s {{node}}" },
+        { "refId": "B", "expr": "rate(couchdb_database_reads{node=~\"$node\"}[1m])", "legendFormat": "CouchDB {{node}}" },
+        { "refId": "C", "expr": "cassandra_client_request_latency_oneminuterate{operation=\"Read\",node=~\"$node\"}", "legendFormat": "Cassandra {{node}}" },
+        { "refId": "D", "expr": "rate(mysql_global_status_com_select{node=~\"$node\"}[1m])", "legendFormat": "Galera {{node}}" },
+        { "refId": "E", "expr": "sum by (node) (rate(tidb_executor_statement_total{type=\"Select\",node=~\"$node\"}[1m]))", "legendFormat": "TiDB {{node}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Write Operations / sec",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (node) (rate(pg_stat_database_tup_inserted{node=~\"$node\"}[1m]) + rate(pg_stat_database_tup_updated{node=~\"$node\"}[1m]))", "legendFormat": "pgEdge {{node}}" },
+        { "refId": "B", "expr": "rate(couchdb_database_writes{node=~\"$node\"}[1m])", "legendFormat": "CouchDB {{node}}" },
+        { "refId": "C", "expr": "cassandra_client_request_latency_oneminuterate{operation=\"Write\",node=~\"$node\"}", "legendFormat": "Cassandra {{node}}" },
+        { "refId": "D", "expr": "rate(mysql_global_status_com_insert{node=~\"$node\"}[1m]) + rate(mysql_global_status_com_update{node=~\"$node\"}[1m])", "legendFormat": "Galera {{node}}" },
+        { "refId": "E", "expr": "sum by (node) (rate(tidb_executor_statement_total{type=~\"Insert|Update\",node=~\"$node\"}[1m]))", "legendFormat": "TiDB {{node}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Transactions / sec (TPS)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (node) (rate(pg_stat_database_xact_commit{node=~\"$node\"}[1m]))", "legendFormat": "pgEdge commits/s {{node}}" },
+        { "refId": "B", "expr": "rate(mysql_global_status_questions{node=~\"$node\"}[1m])", "legendFormat": "Galera queries/s {{node}}" },
+        { "refId": "C", "expr": "sum by (node) (rate(tidb_session_transaction_duration_seconds_count{node=~\"$node\"}[1m]))", "legendFormat": "TiDB txns/s {{node}}" },
+        { "refId": "D", "expr": "sum by (node) (rate(couchdb_httpd_requests{node=~\"$node\"}[1m]))", "legendFormat": "CouchDB HTTP/s {{node}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Engine Query / Request Latency (ms)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, node) (rate(tidb_server_handle_query_duration_seconds_bucket{node=~\"$node\"}[1m]))) * 1000", "legendFormat": "TiDB P95 {{node}}" },
+        { "refId": "B", "expr": "cassandra_client_request_latency_95thpercentile{operation=\"Write\",node=~\"$node\"} / 1000", "legendFormat": "Cassandra Write P95 {{node}}" },
+        { "refId": "C", "expr": "cassandra_client_request_latency_95thpercentile{operation=\"Read\",node=~\"$node\"} / 1000", "legendFormat": "Cassandra Read P95 {{node}}" },
+        { "refId": "D", "expr": "histogram_quantile(0.95, sum by (le, node) (rate(couchdb_request_time_seconds_bucket{node=~\"$node\"}[1m]))) * 1000", "legendFormat": "CouchDB P95 {{node}}" }
+      ]
+    }
+  ]
+}

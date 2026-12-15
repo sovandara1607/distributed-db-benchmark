@@ -1,0 +1,37 @@
+# Strict low-memory fallback topology for 2 vCPU / 4 GB RAM edge nodes.
+# Caps RocksDB block cache and write buffers to prevent Linux OOM-killer under concurrency.
+global:
+  user: "ubuntu"
+  ssh_port: 22
+  deploy_dir: "/tidb-deploy"
+  data_dir: "/tidb-data"
+
+server_configs:
+  pd:
+    replication.max-replicas: 3
+  tidb:
+    mem-quota-query: 536870912
+    oom-action: "cancel"
+  tikv:
+    storage.block-cache.capacity: "512MB"
+    rocksdb.defaultcf.write-buffer-size: "32MB"
+    rocksdb.writecf.write-buffer-size: "32MB"
+    rocksdb.lockcf.write-buffer-size: "16MB"
+    raftdb.defaultcf.write-buffer-size: "32MB"
+    raftstore.apply-pool-size: 1
+    raftstore.store-pool-size: 1
+
+pd_servers:
+  - host: 10.10.0.11
+  - host: 10.10.0.12
+  - host: 10.10.0.13
+
+tidb_servers:
+  - host: 10.10.0.11
+  - host: 10.10.0.12
+  - host: 10.10.0.13
+
+tikv_servers:
+  - host: 10.10.0.11
+  - host: 10.10.0.12
+  - host: 10.10.0.13

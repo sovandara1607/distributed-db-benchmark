@@ -1,0 +1,103 @@
+---
+- name: Clean-Slate Teardown Between Database Candidates
+  hosts: db_nodes
+  become: true
+  gather_facts: false
+
+  vars:
+    confirm_wipe: false
+
+  tasks:
+    - name: Safety guard - require explicit confirmation before wiping database state
+      ansible.builtin.assert:
+        that:
+          - confirm_wipe | bool
+        fail_msg: >
+          ABORTED: reset-nodes.yml deletes all database data directories and configs on db_nodes.
+          Pass '-e confirm_wipe=true' explicitly when ready to reset between candidates.
+
+    - name: Stop and disable all candidate database and DB exporter services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - postgresql
+        - pgedge-postgres
+        - postgres_exporter
+        - couchdb
+        - cassandra
+        - mariadb
+        - mysql
+        - mysqld_exporter
+        - tidb-4000
+        - pd-2379
+        - tikv-20160
+      failed_when: false
+
+    - name: Remove candidate database packages (if installed via apt)
+      ansible.builtin.apt:
+        name:
+          - "postgresql*"
+          - "pgedge*"
+          - "couchdb*"
+          - "cassandra*"
+          - "mariadb-*"
+          - "galera-*"
+        state: absent
+        purge: true
+        autoremove: true
+      failed_when: false
+
+    - name: Remove database data, log, and source-build directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /var/lib/postgresql
+        - /etc/postgresql
+        - /usr/local/pgsql
+        - /var/lib/couchdb
+        - /opt/couchdb
+        - /etc/couchdb
+        - /var/lib/cassandra
+        - /etc/cassandra
+        - /var/log/cassandra
+        - /var/lib/mysql
+        - /etc/mysql
+        - /tidb-data
+        - /tidb-deploy
+        - /etc/postgres_exporter
+        - /etc/mysqld_exporter
+        - /opt/jmx_exporter
+
+    - name: Flush custom peer-partition iptables rules and restore default ACCEPT policy
+      ansible.builtin.shell: |
+        iptables -D INPUT -s 10.10.0.11 -j DROP 2>/dev/null || true
+        iptables -D INPUT -s 10.10.0.12 -j DROP 2>/dev/null || true
+        iptables -D INPUT -s 10.10.0.13 -j DROP 2>/dev/null || true
+        iptables -D OUTPUT -d 10.10.0.11 -j DROP 2>/dev/null || true
+        iptables -D OUTPUT -d 10.10.0.12 -j DROP 2>/dev/null || true
+        iptables -D OUTPUT -d 10.10.0.13 -j DROP 2>/dev/null || true
+      changed_when: false
+
+    - name: Remove tc netem WAN emulation qdiscs if present
+      ansible.builtin.shell: "tc qdisc del dev {{ private_iface | default('eth1') }} root 2>/dev/null || true"
+      changed_when: false
+
+    - name: Restore Transparent Huge Pages to Ubuntu default (madvise)
+      ansible.builtin.shell: |
+        if [ -f /sys/kernel/mm/transparent_hugepage/enabled ]; then
+          echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
+        fi
+      changed_when: false
+
+    - name: Verify node_exporter and chrony remain active
+      ansible.builtin.service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop:
+        - chrony
+        - node_exporter
+      failed_when: false

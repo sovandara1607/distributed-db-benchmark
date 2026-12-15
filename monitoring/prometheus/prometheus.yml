@@ -1,0 +1,36 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    lab: "distributed-db-benchmark"
+
+rule_files:
+  - "alerts.yml"
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+        labels:
+          node: "bench-mon"
+          role: "monitoring"
+
+  - job_name: "pushgateway"
+    honor_labels: true
+    static_configs:
+      - targets: ["10.10.0.14:9091"]
+        labels:
+          node: "bench-mon"
+          role: "benchmark"
+
+  - job_name: "node_exporter"
+    file_sd_configs:
+      - files:
+          - "targets/nodes.json"
+        refresh_interval: 15s
+
+  - job_name: "active_database"
+    file_sd_configs:
+      - files:
+          - "targets/active_db.json"
+        refresh_interval: 5s

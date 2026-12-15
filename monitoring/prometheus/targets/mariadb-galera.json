@@ -1,0 +1,14 @@
+[
+  {
+    "targets": ["10.10.0.11:9104"],
+    "labels": { "node": "node-a", "technology": "mariadb_galera" }
+  },
+  {
+    "targets": ["10.10.0.12:9104"],
+    "labels": { "node": "node-b", "technology": "mariadb_galera" }
+  },
+  {
+    "targets": ["10.10.0.13:9104"],
+    "labels": { "node": "node-c", "technology": "mariadb_galera" }
+  }
+]

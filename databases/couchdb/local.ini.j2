@@ -1,0 +1,23 @@
+[couchdb]
+single_node = true
+uuid = {{ 999999999 | random(seed=inventory_hostname) }}
+
+[chttpd]
+port = 5984
+bind_address = {{ ansible_host }}
+
+[httpd]
+port = 5986
+bind_address = 127.0.0.1
+
+[admins]
+{{ couch_admin_user }} = {{ couch_admin_password }}
+
+[replicator]
+max_jobs = 100
+interval = 5000
+
+[prometheus]
+additional_port = true
+bind_address = {{ ansible_host }}
+port = 17986

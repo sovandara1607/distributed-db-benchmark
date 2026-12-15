@@ -1,0 +1,14 @@
+[
+  {
+    "targets": ["10.10.0.11:9187"],
+    "labels": { "node": "node-a", "technology": "pgedge" }
+  },
+  {
+    "targets": ["10.10.0.12:9187"],
+    "labels": { "node": "node-b", "technology": "pgedge" }
+  },
+  {
+    "targets": ["10.10.0.13:9187"],
+    "labels": { "node": "node-c", "technology": "pgedge" }
+  }
+]

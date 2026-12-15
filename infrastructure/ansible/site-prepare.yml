@@ -1,0 +1,162 @@
+---
+- name: Phase 2 - Prepare Ubuntu 24.04 LTS Research Infrastructure
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Verify target OS is Ubuntu 24.04 LTS
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version == "24.04"
+        fail_msg: "Expected Ubuntu 24.04 LTS, found {{ ansible_distribution }} {{ ansible_distribution_version }}."
+
+    - name: Update apt cache and install common dependencies
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - curl
+          - gnupg2
+          - lsb-release
+          - chrony
+          - ufw
+          - iptables
+          - conntrack
+          - iproute2
+          - iperf3
+          - fio
+          - numactl
+          - tar
+          - sshpass
+          - python3
+          - python3-venv
+          - python3-pip
+          - jq
+          - htop
+          - sysstat
+        state: present
+
+    - name: Populate /etc/hosts with private cluster hostnames
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} DISTRIBUTED DB BENCHMARK CLUSTER"
+        block: |
+          10.10.0.11 node-a
+          10.10.0.12 node-b
+          10.10.0.13 node-c
+          10.10.0.14 bench-mon
+
+    - name: Deploy chrony NTP configuration
+      ansible.builtin.copy:
+        src: ../server-config/chrony.conf
+        dest: /etc/chrony/chrony.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart chrony
+
+    - name: Ensure chrony service is enabled and running
+      ansible.builtin.service:
+        name: chrony
+        enabled: true
+        state: started
+
+    - name: Apply baseline sysctl parameters
+      ansible.builtin.copy:
+        src: ../server-config/99-db-bench-sysctl.conf
+        dest: /etc/sysctl.d/99-db-bench-sysctl.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sysctl
+
+    - name: Apply raised file descriptor and process limits
+      ansible.builtin.copy:
+        src: ../server-config/99-db-bench-limits.conf
+        dest: /etc/security/limits.d/99-db-bench-limits.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Mask unattended-upgrades timer to prevent background I/O noise
+      ansible.builtin.systemd:
+        name: unattended-upgrades
+        enabled: false
+        state: stopped
+        masked: true
+      failed_when: false
+
+    - name: Enforce SSH key-only authentication
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        validate: "/usr/sbin/sshd -t -f %s"
+      loop:
+        - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication no' }
+        - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin prohibit-password' }
+      notify: Reload sshd
+
+    - name: Copy UFW firewall helper script
+      ansible.builtin.copy:
+        src: ../networking/ufw-rules.sh
+        dest: /usr/local/sbin/ufw-rules.sh
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Copy WAN emulation helper script to db_nodes
+      ansible.builtin.copy:
+        src: ../networking/wan-emulation.sh
+        dest: /usr/local/sbin/wan-emulation.sh
+        owner: root
+        group: root
+        mode: "0750"
+      when: "'db_nodes' in group_names"
+
+    - name: Apply UFW firewall rules when explicitly enabled
+      ansible.builtin.command: >
+        /usr/local/sbin/ufw-rules.sh
+        --role {{ 'db-node' if 'db_nodes' in group_names else 'bench-mon' }}
+        --admin-cidr {{ admin_cidr }}
+        --private-subnet {{ private_subnet }}
+      when: apply_firewall | default(false) | bool
+      changed_when: true
+
+  handlers:
+    - name: Restart chrony
+      ansible.builtin.service:
+        name: chrony
+        state: restarted
+
+    - name: Reload sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+
+    - name: Reload sshd
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
+
+- name: Configure systemd resource isolation slices on Server D (bench-mon)
+  hosts: monitor_bench
+  become: true
+  tasks:
+    - name: Install monitoring.slice and benchmark.slice
+      ansible.builtin.copy:
+        src: "../server-config/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - monitoring.slice
+        - benchmark.slice
+      notify: Reload systemd
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

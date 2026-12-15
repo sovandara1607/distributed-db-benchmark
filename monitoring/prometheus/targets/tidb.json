@@ -1,0 +1,38 @@
+[
+  {
+    "targets": ["10.10.0.11:10080"],
+    "labels": { "node": "node-a", "technology": "tidb", "component": "tidb" }
+  },
+  {
+    "targets": ["10.10.0.12:10080"],
+    "labels": { "node": "node-b", "technology": "tidb", "component": "tidb" }
+  },
+  {
+    "targets": ["10.10.0.13:10080"],
+    "labels": { "node": "node-c", "technology": "tidb", "component": "tidb" }
+  },
+  {
+    "targets": ["10.10.0.11:2379"],
+    "labels": { "node": "node-a", "technology": "tidb", "component": "pd" }
+  },
+  {
+    "targets": ["10.10.0.12:2379"],
+    "labels": { "node": "node-b", "technology": "tidb", "component": "pd" }
+  },
+  {
+    "targets": ["10.10.0.13:2379"],
+    "labels": { "node": "node-c", "technology": "tidb", "component": "pd" }
+  },
+  {
+    "targets": ["10.10.0.11:20180"],
+    "labels": { "node": "node-a", "technology": "tidb", "component": "tikv" }
+  },
+  {
+    "targets": ["10.10.0.12:20180"],
+    "labels": { "node": "node-b", "technology": "tidb", "component": "tikv" }
+  },
+  {
+    "targets": ["10.10.0.13:20180"],
+    "labels": { "node": "node-c", "technology": "tidb", "component": "tikv" }
+  }
+]

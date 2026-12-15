@@ -1,0 +1,71 @@
+{
+  "uid": "ddb-part-05",
+  "title": "05 - Network Partition & Recovery",
+  "tags": ["distributed-db", "partition", "recovery"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Prometheus Target Health (Node Exporter & Active DB)",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "min": 0, "max": 1 } },
+      "targets": [
+        { "refId": "A", "expr": "up{job=~\"node_exporter|active_database\"}", "legendFormat": "{{job}} {{node}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Quorum / Cluster Membership Size (Galera & TiDB PD)",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "mysql_global_status_wsrep_cluster_size", "legendFormat": "Galera cluster size ({{node}})" },
+        { "refId": "B", "expr": "mysql_global_status_wsrep_cluster_status", "legendFormat": "Galera primary=1 ({{node}})" },
+        { "refId": "C", "expr": "pd_cluster_status{type=\"store_up_count\"}", "legendFormat": "TiKV up stores ({{node}})" },
+        { "refId": "D", "expr": "pd_cluster_status{type=\"store_disconnected_count\"}", "legendFormat": "TiKV disconnected ({{node}})" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Inter-Node Network Traffic During Partition & Catch-Up (Mbps)",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "Mbps" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (node) (rate(node_network_receive_bytes_total{device!=\"lo\",role=\"db_node\"}[15s])) * 8 / 1e6", "legendFormat": "{{node}} RX" },
+        { "refId": "B", "expr": "sum by (node) (rate(node_network_transmit_bytes_total{device!=\"lo\",role=\"db_node\"}[15s])) * 8 / 1e6", "legendFormat": "{{node}} TX" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Replication Backlog Drain Curves (WAL Lag / Hints / CouchDB Pending)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "pg_replication_slot_lag_wal_lag_bytes", "legendFormat": "Spock WAL bytes {{node}} {{slot_name}}" },
+        { "refId": "B", "expr": "couch_replicator_jobs_pending", "legendFormat": "CouchDB pending {{node}}" },
+        { "refId": "C", "expr": "cassandra_storage_totalhintsinprogress_value", "legendFormat": "Cassandra hints {{node}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Partition Rejections & Timeouts / sec",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "rate(cassandra_client_request_unavailables_count[15s])", "legendFormat": "Cassandra unavail {{operation}} {{node}}" },
+        { "refId": "B", "expr": "rate(cassandra_client_request_timeouts_count[15s])", "legendFormat": "Cassandra timeout {{operation}} {{node}}" },
+        { "refId": "C", "expr": "rate(bench_error_count[15s])", "legendFormat": "Client errors {{technology}} {{test_id}}" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Benchmark Workload Slice (Python Harness & Native Load Generators)
+Before=slices.target
+
+[Slice]
+# Caps workload generator resources on Server D so monitoring.slice remains responsive.
+# Defaults tuned for 2 vCPU / 2-4 GB RAM bench-mon Droplet (120% = 1.2 of 2 vCPUs).
+# For 4 vCPU / 8 GB profile: increase CPUQuota=250% and MemoryHigh=4G.
+CPUWeight=80
+CPUAccounting=true
+MemoryAccounting=true
+CPUQuota=120%
+MemoryHigh=1200M

@@ -1,0 +1,31 @@
+global:
+  user: "ubuntu"
+  ssh_port: 22
+  deploy_dir: "/tidb-deploy"
+  data_dir: "/tidb-data"
+
+server_configs:
+  pd:
+    replication.max-replicas: 3
+  tidb:
+    mem-quota-query: 1073741824
+    oom-action: "cancel"
+  tikv:
+    storage.block-cache.capacity: "2GB"
+    raftstore.apply-pool-size: 2
+    raftstore.store-pool-size: 2
+
+pd_servers:
+  - host: 10.10.0.11
+  - host: 10.10.0.12
+  - host: 10.10.0.13
+
+tidb_servers:
+  - host: 10.10.0.11
+  - host: 10.10.0.12
+  - host: 10.10.0.13
+
+tikv_servers:
+  - host: 10.10.0.11
+  - host: 10.10.0.12
+  - host: 10.10.0.13

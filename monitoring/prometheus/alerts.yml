@@ -1,0 +1,58 @@
+groups:
+  - name: infrastructure_health
+    rules:
+      - alert: ClockSkewHigh
+        expr: abs(node_timex_offset_seconds) > 0.002
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Clock skew > 2ms on {{ $labels.node }}"
+          description: "NTP clock offset {{ $value }}s exceeds 2ms threshold required for LWW and lag tests."
+
+      - alert: NodeHighMemory
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.90
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory utilization (>90%) on {{ $labels.node }}"
+          description: "Memory utilization is {{ $value | humanizePercentage }} on {{ $labels.node }}."
+
+      - alert: NodeDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) < 0.15
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low root disk space (<15%) on {{ $labels.node }}"
+          description: "Available root disk ratio is {{ $value | humanizePercentage }}."
+
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus target down: {{ $labels.job }} ({{ $labels.instance }})"
+          description: "Target {{ $labels.instance }} in job {{ $labels.job }} has been unreachable for 30s."
+
+  - name: database_replication_health
+    rules:
+      - alert: GaleraNonPrimary
+        expr: mysql_global_status_wsrep_cluster_status != 1
+        for: 10s
+        labels:
+          severity: info
+        annotations:
+          summary: "Galera node {{ $labels.node }} left Primary Component"
+          description: "wsrep_cluster_status is {{ $value }} (expected during Test 5 partition on node-c)."
+
+      - alert: CouchDBReplicatorCrashed
+        expr: increase(couch_replicator_jobs_crashed[1m]) > 0
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "CouchDB replicator jobs crashed on {{ $labels.node }}"
+          description: "Detected {{ $value }} crashed replication jobs in the last minute."

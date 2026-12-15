@@ -1,0 +1,13 @@
+[Unit]
+Description=Monitoring Slice (Prometheus, Pushgateway, Grafana)
+Before=slices.target
+
+[Slice]
+# Ensures monitoring stack on Server D is never starved by benchmark load generators.
+# Defaults tuned for 2 vCPU / 2-4 GB RAM bench-mon Droplet.
+# For 4 vCPU / 8 GB profile: increase MemoryMin=1G and MemoryHigh=3G.
+CPUWeight=200
+MemoryAccounting=true
+CPUAccounting=true
+MemoryMin=256M
+MemoryHigh=900M

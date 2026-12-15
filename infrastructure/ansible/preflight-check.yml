@@ -1,0 +1,72 @@
+---
+- name: Pre-Flight Infrastructure & Clock Skew Verification
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Verify OS, CPU, RAM, and disk specs
+      ansible.builtin.debug:
+        msg: >
+          Host={{ inventory_hostname }}
+          OS={{ ansible_distribution }} {{ ansible_distribution_version }}
+          vCPUs={{ ansible_processor_vcpus }}
+          RAM_MB={{ ansible_memtotal_mb }}
+          RootFree_GB={{ (ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first / 1073741824) | round(1) }}
+
+    - name: Assert Ubuntu 24.04 LTS
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version == "24.04"
+
+    - name: Verify private cluster DNS/hosts reachability
+      ansible.builtin.command: "ping -c 1 -W 2 {{ item }}"
+      loop:
+        - node-a
+        - node-b
+        - node-c
+        - bench-mon
+      changed_when: false
+
+    - name: Check chrony tracking offset
+      ansible.builtin.shell: |
+        chronyc tracking | awk '/System time/ {print $4}'
+      register: chrony_offset
+      changed_when: false
+
+    - name: Fail if clock skew exceeds 2.0 ms (0.002 s)
+      ansible.builtin.assert:
+        that:
+          - (chrony_offset.stdout | float | abs) <= 0.002
+        fail_msg: "Clock offset {{ chrony_offset.stdout }}s exceeds 2.0ms threshold on {{ inventory_hostname }}!"
+        success_msg: "Clock offset {{ chrony_offset.stdout }}s is within <2.0ms tolerance."
+
+    - name: Check UFW status
+      ansible.builtin.command: ufw status
+      register: ufw_out
+      changed_when: false
+
+    - name: Display UFW status
+      ansible.builtin.debug:
+        var: ufw_out.stdout_lines
+
+    - name: Optional quick disk fsync baseline via fio (run with --tags io_net_baseline)
+      ansible.builtin.command: >
+        fio --name=preflight --filename=/tmp/fio_preflight.dat --size=128M
+        --rw=randwrite --bs=4k --fsync=1 --numjobs=1 --time_based --runtime=10 --group_reporting
+      args:
+        creates: /tmp/fio_preflight_done
+      register: fio_result
+      tags: [never, io_net_baseline]
+
+    - name: Cleanup temporary fio test file
+      ansible.builtin.file:
+        path: /tmp/fio_preflight.dat
+        state: absent
+      tags: [never, io_net_baseline]
+
+    - name: Optional network throughput check against node-a from bench-mon
+      ansible.builtin.debug:
+        msg: "Run 'iperf3 -s' on node-a and 'iperf3 -c 10.10.0.11 -t 10' from bench-mon to certify 1 Gbps private link."
+      tags: [never, io_net_baseline]

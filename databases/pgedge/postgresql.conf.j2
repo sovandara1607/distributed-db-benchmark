@@ -1,0 +1,33 @@
+# pgEdge (Spock) PostgreSQL configuration for {{ inventory_hostname }}
+listen_addresses = '{{ ansible_host }},127.0.0.1'
+port = 5432
+max_connections = 200
+
+# Memory sizing based on hardware_profile ({{ hardware_profile | default('8gb') }})
+shared_buffers = {{ '2GB' if (hardware_profile | default('8gb')) == '8gb' else '1GB' }}
+effective_cache_size = {{ '5GB' if (hardware_profile | default('8gb')) == '8gb' else '2500MB' }}
+work_mem = 16MB
+maintenance_work_mem = 256MB
+
+# Logical replication & Spock prerequisites
+wal_level = logical
+track_commit_timestamp = on
+max_worker_processes = 16
+max_replication_slots = 10
+max_wal_senders = 10
+max_logical_replication_workers = 8
+max_slot_wal_keep_size = 4GB
+wal_sender_timeout = 60s
+wal_receiver_timeout = 60s
+
+# Spock extension & conflict resolution
+shared_preload_libraries = 'spock'
+spock.conflict_resolution = 'last_update_wins'
+spock.conflict_log_level = 'LOG'
+spock.save_resolutions = on
+
+# Logging
+logging_collector = on
+log_directory = 'log'
+log_filename = 'postgresql-%Y-%m-%d.log'
+log_min_duration_statement = 500

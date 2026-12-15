@@ -1,0 +1,81 @@
+{
+  "uid": "ddb-bench-04",
+  "title": "04 - Benchmark Results",
+  "tags": ["distributed-db", "benchmark", "pushgateway"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "templating": {
+    "list": [
+      {
+        "name": "technology",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(bench_write_tps, technology)",
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Read TPS (by Technology & Test)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "bench_read_tps{technology=~\"$technology\"}", "legendFormat": "{{technology}} {{test_id}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Write TPS (by Technology & Test)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "refId": "A", "expr": "bench_write_tps{technology=~\"$technology\"}", "legendFormat": "{{technology}} {{test_id}}" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Client Latency: Avg / P95 / P99 (ms)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "targets": [
+        { "refId": "A", "expr": "bench_avg_latency_ms{technology=~\"$technology\"}", "legendFormat": "{{technology}} {{test_id}} avg" },
+        { "refId": "B", "expr": "bench_p95_latency_ms{technology=~\"$technology\"}", "legendFormat": "{{technology}} {{test_id}} p95" },
+        { "refId": "C", "expr": "bench_p99_latency_ms{technology=~\"$technology\"}", "legendFormat": "{{technology}} {{test_id}} p99" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Benchmark Error Count & Replication Delay (ms)",
+      "gridPos": { "x": 12, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "bench_error_count{technology=~\"$technology\"}", "legendFormat": "Errors {{technology}} {{test_id}}" },
+        { "refId": "B", "expr": "bench_replication_delay_ms{technology=~\"$technology\"}", "legendFormat": "Repl delay ms {{technology}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "bargauge",
+      "title": "Post-Partition Recovery Time (seconds)",
+      "gridPos": { "x": 18, "y": 8, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "refId": "A", "expr": "bench_recovery_time_seconds{technology=~\"$technology\"}", "legendFormat": "{{technology}}" }
+      ]
+    }
+  ]
+}
